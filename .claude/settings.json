@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pgrep -af \"/sbox$|bundle/sbox\")",
+      "Bash(kill 2329)",
+      "Read(//usr/lib/android-sdk/**)",
+      "Bash(find / -iname \"apksigner\" -not -path \"*/proc/*\")",
+      "Bash(apksigner verify *)",
+      "Bash(/usr/lib/android-sdk/build-tools/36.0.0/apksigner verify *)",
+      "Bash(unzip -t app/build/app/outputs/flutter-apk/app-release.apk)",
+      "Bash(pkill -f \"[.]local/opt/sbox/sbox\")",
+      "Bash(/usr/lib/android-sdk/build-tools/36.0.0/aapt2 dump *)",
+      "Bash(gh auth *)",
+      "Bash(git commit *)"
+    ]
+  }
+}
