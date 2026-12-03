@@ -158,6 +158,11 @@ class SboxHost implements PeerLink {
   // Tamaño del archivo actualmente en envío (para calcular el % con los
   // acuses que manda el otro lado).
   int? _sendTotal;
+  // Se completa cuando el acuse del otro lado confirma el 100% recibido (o
+  // con error si se desconecta antes): [sendFile] espera esto antes de
+  // devolver el control, para no avisar "enviado" mientras los bytes todavía
+  // viajan por la red (ver _onProgressAck y _onPeerGone).
+  Completer<void>? _sendDone;
 
   final _messages = StreamController<SboxMessage>.broadcast();
   final _fileEvents = StreamController<FileEvent>.broadcast();
@@ -324,6 +329,9 @@ class SboxHost implements PeerLink {
     final total = _sendTotal;
     if (total != null && total > 0) {
       _sendProgress.add((received / total).clamp(0.0, 1.0));
+      if (received >= total && _sendDone?.isCompleted == false) {
+        _sendDone!.complete();
+      }
     }
   }
 
@@ -342,6 +350,13 @@ class SboxHost implements PeerLink {
       _fileEvents.add(FileFinished(false));
     }
     _sendTotal = null;
+    // Si había un envío esperando confirmación, se cortó a mitad de camino:
+    // que [sendFile] se entere con un error en vez de quedar esperando para
+    // siempre (y que la UI avise "no se pudo" en vez de "enviado").
+    if (_sendDone?.isCompleted == false) {
+      _sendDone!.completeError(const SocketException('el teléfono se desconectó'));
+    }
+    _sendDone = null;
     if (!_state.isClosed) _state.add(PeerState.listening);
   }
 
@@ -353,11 +368,19 @@ class SboxHost implements PeerLink {
     final size = await file.length();
     _sendTotal = size;
     _sendProgress.add(0.0);
+    final done = Completer<void>();
+    _sendDone = done;
     send(SboxMessage.fileHeader(name: name, size: size));
     try {
       await _streamFileTo((chunk) => _peer?.add(chunk), file);
+      // Ya se mandaron todos los bytes de este lado, pero eso no significa
+      // que llegaron: hay que esperar el acuse de recepción completa (si el
+      // archivo tenía contenido) para que "enviado" sea un hecho, no una
+      // suposición — ver el bug de falso positivo con archivos grandes.
+      if (size > 0) await done.future;
     } finally {
       _sendTotal = null;
+      _sendDone = null;
     }
   }
 
@@ -386,6 +409,10 @@ class SboxClient implements PeerLink {
   int _recvSoFar = 0;
   DateTime? _lastAckSent;
   int? _sendTotal;
+  // Se completa cuando el acuse del otro lado confirma el 100% recibido (o
+  // con error si se desconecta antes): [sendFile] espera esto antes de
+  // devolver el control (mismo esquema que en [SboxHost]).
+  Completer<void>? _sendDone;
 
   // Reconexión: recuerda a quién estaba conectado y reintenta si se cae.
   String? _host;
@@ -566,6 +593,9 @@ class SboxClient implements PeerLink {
     final total = _sendTotal;
     if (total != null && total > 0) {
       _sendProgress.add((received / total).clamp(0.0, 1.0));
+      if (received >= total && _sendDone?.isCompleted == false) {
+        _sendDone!.complete();
+      }
     }
   }
 
@@ -576,6 +606,13 @@ class SboxClient implements PeerLink {
       _fileEvents.add(FileFinished(false));
     }
     _sendTotal = null;
+    // Si había un envío esperando confirmación, se cortó a mitad de camino:
+    // que [sendFile] se entere con un error en vez de quedar esperando para
+    // siempre (y que la UI avise "no se pudo" en vez de "enviado").
+    if (_sendDone?.isCompleted == false) {
+      _sendDone!.completeError(const SocketException('la PC se desconectó'));
+    }
+    _sendDone = null;
     if (_disposed || _rejected) return;
     if (_wasConnected) {
       // Caída tras haber estado conectado: avisar y reintentar solo.
@@ -594,11 +631,19 @@ class SboxClient implements PeerLink {
     final size = await file.length();
     _sendTotal = size;
     _sendProgress.add(0.0);
+    final done = Completer<void>();
+    _sendDone = done;
     send(SboxMessage.fileHeader(name: name, size: size));
     try {
       await _streamFileTo((chunk) => _ws?.add(chunk), file);
+      // Ya se mandaron todos los bytes de este lado, pero eso no significa
+      // que llegaron: hay que esperar el acuse de recepción completa (si el
+      // archivo tenía contenido) para que "enviado" sea un hecho, no una
+      // suposición — ver el bug de falso positivo con archivos grandes.
+      if (size > 0) await done.future;
     } finally {
       _sendTotal = null;
+      _sendDone = null;
     }
   }
 

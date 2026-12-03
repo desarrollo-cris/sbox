@@ -81,4 +81,44 @@ void main() {
     final result = await finished.timeout(const Duration(seconds: 5));
     expect((result as FileFinished).ok, isTrue);
   });
+
+  test(
+      'sendFile no vuelve hasta que el otro lado confirma la recepción '
+      'completa (evita avisar "enviado" sin haber llegado)', () async {
+    // Regresión: antes, sendFile volvía en cuanto terminaba de volcar los
+    // bytes al socket LOCAL, sin esperar el acuse de recepción del otro
+    // lado — con archivos grandes (p. ej. un video) la app mostraba
+    // "enviado" mientras los datos todavía viajaban por la red, o incluso
+    // si la conexión se cortaba justo después.
+    final file = await File(
+      '${Directory.systemTemp.path}/sbox_test_video_${DateTime.now().microsecondsSinceEpoch}.bin',
+    ).writeAsBytes(List<int>.generate(10000, (i) => i % 256));
+    addTearDown(() => file.delete());
+
+    final host = SboxHost(code: '000000', deviceName: 'PC');
+    final client = SboxClient(deviceName: 'Android');
+    addTearDown(() async {
+      await host.dispose();
+      await client.dispose();
+    });
+
+    final port = await host.start(port: 0);
+    final connected = host.state.firstWhere((s) => s.status == PeerStatus.connected);
+    await client.connect('127.0.0.1', code: '000000', port: port);
+    await connected;
+
+    var receivedFinished = false;
+    client.fileEvents.listen((e) {
+      if (e is FileFinished) receivedFinished = true;
+    });
+
+    await host.sendFile('video.mp4', file).timeout(const Duration(seconds: 5));
+
+    expect(
+      receivedFinished,
+      isTrue,
+      reason: 'sendFile volvió antes de que el otro lado confirmara: '
+          'la UI mostraría "enviado" sin que el archivo haya llegado',
+    );
+  });
 }
